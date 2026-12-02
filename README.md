@@ -8,7 +8,7 @@ Pick one tool for the problem your agent has today: keep a long job resumable, v
 
 | If you need to… | Start here |
 | --- | --- |
-| Return fewer fields or smaller pages from an MCP tool | [mcp-slim-proxy](products/mcp-slim-proxy/README.md) |
+| Keep selected fields or cap list lengths in an MCP response | [mcp-slim-proxy](products/mcp-slim-proxy/README.md) |
 | Store and retrieve facts across sessions in SQLite | [agent-memory-core](products/agent-memory-core/README.md) |
 | Validate tool arguments and return structured correction hints | [toolcall-guard](products/toolcall-guard/README.md) |
 | Attribute token usage and estimated cost by session, model, or tag | [token-ledger](products/token-ledger/README.md) |
