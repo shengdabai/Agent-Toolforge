@@ -4,13 +4,18 @@ A fake runner is injected so no real shell is spawned. The fake runner
 mimics subprocess behaviour: given a command, it returns (exit_code, output).
 """
 
+import io
+import json
 import os
 import sys
+import tempfile
+import time
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from verify import run_checks  # noqa: E402
+from verify import DEFAULT_TIMEOUT, MAX_OUTPUT_BYTES, main, run_checks  # noqa: E402
 
 
 def make_runner(table):
@@ -184,6 +189,123 @@ class RunChecksEdge(unittest.TestCase):
         report = run_checks([{"name": "x", "cmd": "c", "expect_substr": "ok"}],
                             runner=lambda c: (0, b"ok"))
         self.assertIn("passed", report["results"][0])
+
+
+class RunChecksHardening(unittest.TestCase):
+    def test_require_non_empty_rejects_empty_checks(self):
+        with self.assertRaises(ValueError):
+            run_checks([], runner=make_runner({}), require_non_empty=True)
+
+    def test_require_non_empty_rejects_non_bool(self):
+        with self.assertRaises(ValueError):
+            run_checks([{"name": "ok", "cmd": "c"}], runner=lambda c: (0, ""), require_non_empty=1)
+
+    def test_invalid_timeout_and_output_cap_rejected(self):
+        for bad_timeout in (0, -1, True, float("nan"), float("inf"), "5"):
+            with self.subTest(bad_timeout=bad_timeout):
+                with self.assertRaises(ValueError):
+                    run_checks([], timeout=bad_timeout)
+        for bad_cap in (0, -10, True, 1.5, "1024"):
+            with self.subTest(bad_cap=bad_cap):
+                with self.assertRaises(ValueError):
+                    run_checks([], max_output_bytes=bad_cap)
+
+    def test_timeout_kills_hanging_process_and_reports_reason(self):
+        started = time.monotonic()
+        report = run_checks(
+            [
+                {
+                    "name": "slow",
+                    "cmd": [sys.executable, "-c", "import time; print('started', flush=True); time.sleep(10)"],
+                }
+            ],
+            timeout=0.25,
+        )
+        elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 4.0)
+        self.assertFalse(report["all_passed"])
+        result = report["results"][0]
+        self.assertFalse(result["passed"])
+        self.assertIsNone(result["actual_exit"])
+        self.assertIn("timeout after", result["reason"])
+        self.assertIn("0.25s", result["reason"])
+
+    def test_per_check_timeout_override(self):
+        report = run_checks(
+            [
+                {
+                    "name": "per-check-slow",
+                    "cmd": [sys.executable, "-c", "import time; time.sleep(5)"],
+                    "timeout": 0.2,
+                }
+            ],
+            timeout=DEFAULT_TIMEOUT,
+        )
+        self.assertFalse(report["all_passed"])
+        self.assertIn("timeout after", report["results"][0]["reason"])
+
+    def test_output_buffer_is_capped_without_oom(self):
+        # Emit 256 KiB of output while capping capture at 4096 bytes.
+        report = run_checks(
+            [
+                {
+                    "name": "noisy",
+                    "cmd": [sys.executable, "-c", "print('A' * 262144); print('TAIL_MARKER')"],
+                    "expect_substr": "TAIL_MARKER",
+                }
+            ],
+            max_output_bytes=4096,
+        )
+        self.assertTrue(report["all_passed"])
+        self.assertIn("TAIL_MARKER", report["results"][0]["output_snippet"])
+        self.assertEqual(MAX_OUTPUT_BYTES, 1024 * 1024)
+
+    def test_list_argv_immune_to_shell_injection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sentinel = os.path.join(tmp, "injected.txt")
+            payload = f"safe; touch {sentinel} && echo PWNED"
+            report = run_checks(
+                [
+                    {
+                        "name": "argv-safe",
+                        "cmd": [sys.executable, "-c", "import sys; print(sys.argv[1])", payload],
+                        "expect_substr": payload,
+                    }
+                ]
+            )
+            self.assertTrue(report["all_passed"])
+            self.assertFalse(os.path.exists(sentinel))
+            self.assertIn(payload, report["results"][0]["output_snippet"])
+
+    def test_invalid_argv_cmd_rejected(self):
+        for bad_cmd in ([], [""], [sys.executable, 123], 42):
+            with self.subTest(bad_cmd=bad_cmd):
+                with self.assertRaises(ValueError):
+                    run_checks([{"name": "bad", "cmd": bad_cmd}])
+
+    def test_cli_check_and_read_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "out.txt")
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write("status: ready\n")
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = main(["read-back", target, "--contain", "ready"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(json.loads(buf.getvalue())["passed"])
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = main(["check", "--cmd", f"{sys.executable} -c 'print(123)'", "--expect-substr", "123"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(json.loads(buf.getvalue())["all_passed"])
+
+            # Empty checks fail by default in CLI (require_non_empty=True).
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc = main(["check"])
+            self.assertEqual(rc, 2)
 
 
 if __name__ == "__main__":

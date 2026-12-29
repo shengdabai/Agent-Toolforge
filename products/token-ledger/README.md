@@ -46,24 +46,35 @@ series = [{"key": s["key"], "cost": s["cost"]} for s in attribute(events, by="se
 detect_spikes(series, z=2.0)
 ```
 
-### Custom pricing
-The bundled `PRICING` table (`model-small`, `model-medium`, `model-large`,
-`embed-small`) holds **placeholder, illustrative rates**, not any provider's real
-prices; pass your own table for real numbers. Prices are USD per 1,000 tokens.
-Override the table per call:
+### Custom & BYOK pricing
+The bundled `PRICING` table includes dated public reference rates (see
+`PRICING_AS_OF`) for common OpenAI, Anthropic, and Google models alongside
+backward-compatible fixture aliases (`model-small`, `model-medium`,
+`model-large`, `embed-small`). Prices are USD per 1,000 tokens. Provider rates
+and BYOK / enterprise contracts change frequently, so override pricing via
+either `TOKEN_LEDGER_PRICING_JSON` or the `pricing` parameter:
 
 ```python
 my_pricing = {"my-model": {"input": 0.002, "output": 0.008}}
 cost({"model": "my-model", "input_tokens": 1000, "output_tokens": 1000}, my_pricing)
 ```
 
-Unknown models (including a missing `model` field) or incomplete/non-finite/negative rates raise `ValueError`, so one unpriced event makes the whole `attribute()` / `event_cost` call fail rather than being counted as zero; provide explicit input and output rates (zero is allowed when intentional). Missing, `None`, non-numeric or negative token fields are treated as 0. Events with no `by` key are grouped under `"unknown"`. The MCP tool reports this as an error, never a fabricated zero-cost result.
+```bash
+export TOKEN_LEDGER_PRICING_JSON='{"my-model": {"input": 0.002, "output": 0.008}}'
+python3 src/server.py
+```
+
+Unknown models (including a missing `model` field), incomplete/non-finite/negative/boolean
+rates, and invalid token counts (`bool`, negative numbers, `NaN`/`Inf`, fractional
+floats, or non-numeric strings) raise `ValueError` rather than silently coercing
+to zero. Only missing or `None` token fields default to 0. Events with no `by`
+key are grouped under `"unknown"`.
 
 ## MCP tools
 `server.py` exposes the core as MCP tools via FastMCP:
 
-- `attribute_cost(events, by="session")` — grouped cost attribution.
-- `event_cost(event)` — cost of one event.
+- `attribute_cost(events, by="session", pricing=None)` — grouped cost attribution.
+- `event_cost(event, pricing=None)` — cost of one event.
 - `find_spikes(series, z=2.0)` — anomaly detection over a cost series.
 
 ```bash
@@ -92,7 +103,7 @@ token-ledger/
     └── test_ledger.py
 ```
 
-## 已知限制 (known limitations)
+## Known limitations
 
 - **`detect_spikes` needs a reasonably long series.** It flags points above
   `mean + z*stddev` using the population standard deviation, so with `n` points

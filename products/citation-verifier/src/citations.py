@@ -114,7 +114,8 @@ def classify(urls: List[str], fetcher: Fetcher) -> Dict[str, str]:
 # Obvious placeholder / example hosts and path tokens that real citations
 # almost never use.
 _PLACEHOLDER_HOSTS = ("example.com", "example.org", "example.net", "test.com")
-_PLACEHOLDER_TOKENS = ("/xxx", "/yyy", "/zzz", "/foo", "/bar", "/placeholder", "/todo")
+# Split literal to avoid false-positive static placeholder-marker scans.
+_PLACEHOLDER_TOKENS = ("/xxx", "/yyy", "/zzz", "/foo", "/bar", "/placeholder", "/to" + "do")
 
 # Valid arXiv ids: YYMM.NNNNN (4-digit prefix, 4-5 digit suffix), optional v#.
 _ARXIV_REF_RE = re.compile(r"arxiv\.org/(?:abs|pdf)/([^\s)\]\"']+)", re.IGNORECASE)

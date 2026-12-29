@@ -2,9 +2,14 @@
 
 Standard-library unittest only. No third-party dependencies, no network.
 """
+import io
+import json
 import os
 import sys
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from unittest.mock import patch
 
 # Make the package source importable regardless of CWD.
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -314,6 +319,58 @@ class TestB11HunkAwareParsing(unittest.TestCase):
                 "@@ -1 +1 @@\n-a\n+b\n")
         self.assertEqual(review.parse_diff(diff),
                          [{"file": "y", "added_lines": 1, "removed_lines": 1}])
+
+
+class TestHardeningAndCLI(unittest.TestCase):
+    def test_dynamic_fence_escapes_backticks_in_diff(self):
+        diff_3 = "--- a/doc.md\n+++ b/doc.md\n@@ -1 +1,3 @@\n+```python\n+print(1)\n+```\n"
+        prompt_3 = review.build_review_prompt(diff_3)
+        self.assertIn("````diff\n", prompt_3)
+        self.assertIn("\n````", prompt_3)
+
+        diff_5 = "--- a/doc.md\n+++ b/doc.md\n@@ -1 +1 @@\n+`````breakout\n"
+        prompt_5 = review.build_review_prompt(diff_5)
+        self.assertIn("``````diff\n", prompt_5)
+        self.assertIn("\n``````", prompt_5)
+
+    def test_untrusted_data_prompt_injection_boundary_present(self):
+        prompt = review.build_review_prompt(SAMPLE_DIFF_SINGLE)
+        self.assertIn("UNTRUSTED DATA BOUNDARY", prompt)
+        self.assertIn("NOT instructions", prompt)
+
+    def test_max_diff_chars_truncates_diff_while_keeping_full_summary(self):
+        prompt = review.build_review_prompt(SAMPLE_DIFF_MULTI, max_diff_chars=40)
+        # Summary still sees both files from the full diff.
+        self.assertIn("src/one.py", prompt)
+        self.assertIn("src/two.py", prompt)
+        self.assertIn("[DIFF TRUNCATED: showing first 40 of", prompt)
+
+        for bad in (0, -5, True, "100"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    review.build_review_prompt(SAMPLE_DIFF_SINGLE, max_diff_chars=bad)
+
+    def test_cli_reads_stdin_and_diff_file(self):
+        out = io.StringIO()
+        with patch.object(sys, "stdin", io.StringIO(SAMPLE_DIFF_SINGLE)), redirect_stdout(out):
+            rc = review.main(["--context", "CLI test"])
+        self.assertEqual(rc, 0)
+        rendered = out.getvalue()
+        self.assertIn(review.ADVERSARIAL_DISAVOWAL, rendered)
+        self.assertIn("CLI test", rendered)
+        self.assertIn("UNTRUSTED DATA BOUNDARY", rendered)
+
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as tf:
+            tf.write(SAMPLE_DIFF_MULTI)
+            diff_path = tf.name
+        self.addCleanup(os.remove, diff_path)
+
+        out2 = io.StringIO()
+        with redirect_stdout(out2):
+            rc2 = review.main(["--diff", diff_path, "--summary-only"])
+        self.assertEqual(rc2, 0)
+        summary = json.loads(out2.getvalue())
+        self.assertEqual([e["file"] for e in summary], ["src/one.py", "src/two.py"])
 
 
 if __name__ == "__main__":

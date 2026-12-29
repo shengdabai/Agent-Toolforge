@@ -73,29 +73,26 @@ Exposes two tools:
 
 ## Supported JSON-Schema subset
 
-| Keyword       | Behaviour |
-|---------------|-----------|
-| `type`        | `object array string number integer boolean null` (integer/number reject booleans). A list such as `["string", "null"]` is a union: the value must match at least one member. An unknown type name is not an error (it matches anything) |
-| `required`    | object-level list of required property names |
-| `properties`  | per-key sub-schemas, validated recursively (paths are dotted, e.g. `addr.zip`) |
-| `enum`        | value must be one of the listed literals. JSON-aware: `true` does not match `1` and `false` does not match `0`, including inside arrays and objects. Numeric `1` and `1.0` still match. A non-list `enum` matches nothing |
-
-Unsupported keywords are ignored, so richer schemas pass through without
-false errors.
-
-`valid: true` therefore means "passed this subset", not full JSON-Schema
-validation (no `items`, `additionalProperties`, `minimum`, `pattern`, ...).
+| Keyword                | Behaviour |
+|------------------------|-----------|
+| `type`                 | `object array string number integer boolean null` (integer/number reject booleans and non-finite floats). A list such as `["string", "null"]` is a union: the value must match at least one member. Unknown type names (e.g. `"int"`) fail closed with `kind: "schema"` |
+| `required`             | object-level list of required property names |
+| `properties`           | per-key sub-schemas, validated recursively (paths are dotted, e.g. `addr.zip`) |
+| `additionalProperties` | `false` rejects unknown object keys (`kind: "additionalProperties"`); a sub-schema validates extra key values |
+| `items`                | sub-schema (all array elements) or list of sub-schemas (tuple positions), reporting indexed paths such as `tags[1]` |
+| `minimum` / `maximum`  | inclusive numeric bounds for finite non-boolean integers/numbers |
+| `minLength`/`maxLength`| inclusive character-length bounds for strings |
+| `enum`                 | value must be one of the listed literals. JSON-aware: `true` does not match `1` and `false` does not match `0`, including inside arrays and objects |
 
 ## Repair behaviour
 
 `repair_json(s)` returns `(True, value)` or `(False, None)`; it never raises. It
-returns `(False, None)` for empty / non-string input, for input it cannot fix,
-and for pathologically deep nesting (e.g. `"[" * 200000`, which used to raise
-`RecursionError` and crash the MCP tool). Note that Python's `json` still
-accepts `NaN` / `Infinity` literals, so a repaired value can contain them.
-Escaped apostrophes inside single-quoted strings are preserved as apostrophes.
-Missing container closers can be appended, but an unterminated string returns
-`(False, None)`; the helper cannot determine the intended missing text.
+enforces `MAX_INPUT_CHARS` (1,000,000), strips Markdown ```` ```json ```` fences,
+strips `//` line comments outside strings, converts single quotes to double
+quotes, rewrites standalone Python `True`/`False`/`None` literals outside
+strings, strips trailing commas, balances missing closing brackets/braces, and
+rejects non-finite numbers (`NaN`/`Infinity`), unterminated strings, and
+pathologically deep nesting.
 
 ## Tests
 

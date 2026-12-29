@@ -446,5 +446,64 @@ class BoundaryRegressionTests(unittest.TestCase):
             with self.assertRaises(ValueError):guard.spend(1e308)
             self.assertEqual(guard.total(),1e308)
 
+    def test_bool_cap_and_spend_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "budget.json")
+            for bad_cap in (True, False, "10"):
+                with self.subTest(bad_cap=bad_cap):
+                    with self.assertRaises(ValueError):
+                        BudgetGuard(path, cap=bad_cap)
+            guard = BudgetGuard(path, cap=10)
+            for bad_spend in (True, False, "1"):
+                with self.subTest(bad_spend=bad_spend):
+                    with self.assertRaises(ValueError):
+                        guard.spend(bad_spend)
+
+    def test_wrapper_pythonpath_has_no_trailing_colon(self):
+        wrapper = (Path(__file__).resolve().parents[1] / "wrapper.sh").read_text(encoding="utf-8")
+        self.assertIn('PYTHONPATH="${GUARD_DIR}${PYTHONPATH:+:${PYTHONPATH}}"', wrapper)
+        self.assertNotIn('PYTHONPATH="${GUARD_DIR}:${PYTHONPATH:-}"', wrapper)
+
+    def test_audit_log_uses_mutex_and_read_audit_log_skip_corrupt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = os.path.join(directory, "audit.jsonl")
+            audit_log(log_path, {"name": "ok-1", "status": "ok"})
+            self.assertTrue(os.path.exists(log_path + ".mutex"))
+            self.assertEqual(stat.S_IMODE(os.stat(log_path + ".mutex").st_mode), 0o600)
+            with open(log_path, "a", encoding="utf-8") as fh:
+                fh.write("{corrupt-json\n")
+            audit_log(log_path, {"name": "ok-2", "status": "ok"})
+
+            with self.assertRaises(ValueError):
+                read_audit_log(log_path)
+            records = read_audit_log(log_path, skip_corrupt=True)
+            self.assertEqual([r["name"] for r in records], ["ok-1", "ok-2"])
+
+    def test_guard_run_error_entry_logs_cost_and_total(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lock_path = os.path.join(directory, "job.lock")
+            budget_state = os.path.join(directory, "budget.json")
+            audit_path = os.path.join(directory, "audit.jsonl")
+
+            def fail_job():
+                raise RuntimeError("boom")
+
+            with self.assertRaises(RuntimeError):
+                guard_run(
+                    name="charge-then-fail",
+                    work_fn=fail_job,
+                    lock_path=lock_path,
+                    budget_state=budget_state,
+                    cap=10,
+                    cost=3,
+                    audit_path=audit_path,
+                )
+            records = read_audit_log(audit_path)
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0]["status"], "error")
+            self.assertEqual(records[0]["cost"], 3)
+            self.assertEqual(records[0]["total"], 3.0)
+
+
 if __name__ == "__main__":
     unittest.main()

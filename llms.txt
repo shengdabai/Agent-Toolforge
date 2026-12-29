@@ -1,0 +1,46 @@
+# Agent Toolforge
+
+> Zero-dependency, stdlib-first Python toolkit of 5 MCP servers and 5 Agent skills for reliable, auditable, cost-controlled AI agents.
+
+- Repository: https://github.com/shengdabai/Agent-Toolforge
+- Ecosystem & Author Hub: https://zturnsgo.com
+- Security Contact: tony@zturnsgo.com
+- License: MIT
+- Runtime Requirement: Python >= 3.10 (zero required third-party dependencies; optional `mcp` and `pypdf` extras only)
+
+## MCP Servers (5)
+
+- [mcp-slim-proxy](products/mcp-slim-proxy/README.md): Project whitelisted fields (including dotted paths), cap list lengths, truncate long strings, drop nulls, and report estimated token reduction in oversized MCP JSON responses.
+- [agent-memory-core](products/agent-memory-core/README.md): Cross-session SQLite (WAL) structured memory with automatic entity extraction, expression-indexed case-insensitive entity filtering, batched recall, `list_facts`, and `delete_fact`.
+- [toolcall-guard](products/toolcall-guard/README.md): JSON-Schema subset validator (`type`, `required`, `properties`, `additionalProperties`, `items`, `enum`, `minimum`/`maximum`, `minLength`/`maxLength`), targeted field-level correction hints, and bounded JSON repair (Markdown fences, `//` comments, single quotes, Python literals, trailing commas, unbalanced brackets).
+- [token-ledger](products/token-ledger/README.md): Per-event LLM cost derivation, attribution by session/model/tag, dated public reference pricing with `TOKEN_LEDGER_PRICING_JSON` and per-call BYOK overrides, and z-score spend spike detection.
+- [multimodal-fs](products/multimodal-fs/README.md): POSIX `O_NOFOLLOW`/`dir_fd` scoped file reader that classifies text, images (base64 + MIME), PDFs (optional `pypdf` with truncation markers), and binary metadata while blocking symlinks, hardlinks, oversized files, and credential files.
+
+## Agent Skills & Helpers (5)
+
+- [checkpoint-resume](products/checkpoint-resume/README.md): Crash-survivable atomic JSON progress checkpoints (`complete_item`) with corrupt-file quarantine and stat-validated caching.
+- [verify-done](products/verify-done/README.md): Turn completion claims into verifiable evidence via timeout-bounded, output-capped check execution (`shell=False` argv mode), `require_non_empty`, and file read-back assertions.
+- [fresh-eyes-review](products/fresh-eyes-review/README.md): Adversarial fresh-context code review prompt builder and hunk-aware unified diff parser with dynamic backtick fencing, untrusted-data prompt-injection boundaries, and diff truncation.
+- [citation-verifier](products/citation-verifier/README.md): Deterministic extraction and audit of URLs, `[Source: ...]` notes, placeholder links, arXiv IDs, and DOIs, plus DNS-pinned SSRF-safe HTTP and Wayback Machine fetchers.
+- [cron-guard](products/cron-guard/README.md): Defensive scheduling primitives for cron/launchd AI agent jobs combining liveness-aware advisory locks, persistent hard spend caps, and mutex-serialized JSONL audit logs.
+
+## Quickstart
+
+```bash
+# Zero-install test run across any tool or the root CLI
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s tests -p 'test_*.py' -v
+
+# Unified CLI (optional editable install)
+pip install -e .
+agent-toolforge list
+agent-toolforge doctor
+```
+
+## Documentation
+
+- [README.md](README.md): Full capability matrix, copy-paste MCP client configuration (Claude Desktop / Claude Code / Cursor / Codex), and CLI reference.
+- [docs/SELECTION.md](docs/SELECTION.md): Engineering selection criteria and fail-closed guarantees.
+- [docs/PROBLEM_CATALOG.md](docs/PROBLEM_CATALOG.md): Production AI agent failure-mode taxonomy.
+- [SECURITY.md](SECURITY.md): Security boundaries and responsible disclosure policy (`tony@zturnsgo.com`).
+- [CONTRIBUTING.md](CONTRIBUTING.md): Contribution standards and verification workflow.
+- [CHANGELOG.md](CHANGELOG.md): Version history and release notes.

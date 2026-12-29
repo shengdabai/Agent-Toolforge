@@ -42,12 +42,20 @@ def _build_repair_result(raw: str) -> dict:
     return {"repaired": ok, "value": obj}
 
 
-if _MCP_AVAILABLE:
+def build_server():
+    """Construct and return the FastMCP server. Raises RuntimeError if mcp is unavailable."""
+    if not _MCP_AVAILABLE:
+        raise RuntimeError(
+            "The 'mcp' package is not installed. Install it with "
+            "`pip install mcp` to run the MCP server. The core guard.py "
+            "module works without it."
+        )
+
     mcp = FastMCP("toolcall-guard")
 
     @mcp.tool()
     def validate_call(name: str, args: dict, schema: dict) -> dict:
-        """Validate a tool call's arguments against a JSON-Schema subset.
+        """Validate a tool call's arguments against the supported JSON-Schema subset.
 
         Returns ``{tool, valid, errors, hint}`` where ``hint`` is a structured
         correction note the model can act on to avoid retry loops.
@@ -62,16 +70,16 @@ if _MCP_AVAILABLE:
         """
         return _build_repair_result(raw)
 
-
-def main() -> None:
-    if not _MCP_AVAILABLE:
-        raise SystemExit(
-            "The 'mcp' package is not installed. Install it with "
-            "`pip install mcp` to run the MCP server. The core guard.py "
-            "module works without it."
-        )
-    mcp.run()
+    return mcp
 
 
-if __name__ == "__main__":
+def main() -> None:  # pragma: no cover - runtime entrypoint
+    try:
+        app = build_server()
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from exc
+    app.run()
+
+
+if __name__ == "__main__":  # pragma: no cover
     main()

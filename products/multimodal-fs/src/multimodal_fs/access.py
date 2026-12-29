@@ -5,7 +5,39 @@ from pathlib import Path
 import stat
 
 MAX_BYTES = 8 * 1024 * 1024
-SECRET_NAMES = (".env*", "auth.json", "*.key", "*.pem", "id_rsa*", "credentials.*", "secrets.*", ".npmrc")
+SECRET_DIRS = (".ssh", ".aws", ".gnupg", ".kube")
+SECRET_NAMES = (
+    ".env*",
+    "auth.json",
+    "*.key",
+    "*.pem",
+    "*.p12",
+    "*.pfx",
+    "*.kdbx",
+    "*.keystore",
+    "*.jks",
+    "id_rsa*",
+    "id_ed25519*",
+    "id_ecdsa*",
+    "id_dsa*",
+    "credentials.*",
+    "secrets.*",
+    "secret.*",
+    "*.secret",
+    ".npmrc",
+    ".netrc",
+    ".pypirc",
+    ".git-credentials",
+    "oauth_creds.json",
+    "mcp_oauth_tokens.json",
+)
+
+
+def _is_secret_part(part: str) -> bool:
+    low = part.lower()
+    if low in SECRET_DIRS:
+        return True
+    return any(fnmatch.fnmatch(low, pattern) for pattern in SECRET_NAMES)
 
 
 class FileAccess:
@@ -13,7 +45,7 @@ class FileAccess:
         if not hasattr(os, "O_NOFOLLOW") or os.open not in os.supports_dir_fd:
             raise ValueError("This file boundary requires POSIX no-follow and dir_fd support")
         self.root = Path(root).resolve(strict=True)
-        if any(p.lower() in (".ssh", ".aws") or any(fnmatch.fnmatch(p.lower(), pattern) for pattern in SECRET_NAMES) for p in self.root.parts):
+        if any(_is_secret_part(p) for p in self.root.parts):
             raise PermissionError("Credential directories cannot be configured as a read root")
         self.fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
 
@@ -26,9 +58,9 @@ class FileAccess:
         requested = Path(path)
         relative = requested.relative_to(self.root) if requested.is_absolute() else requested
         parts = relative.parts
-        if not parts or any(p.lower() in ("..", ".ssh", ".aws") for p in parts):
+        if not parts or any(p == ".." or p.lower() in SECRET_DIRS for p in parts):
             raise PermissionError("Path outside permitted file scope")
-        if any(any(fnmatch.fnmatch(p.lower(), pattern) for pattern in SECRET_NAMES) for p in parts):
+        if any(_is_secret_part(p) for p in parts):
             raise PermissionError("Credential files are not exposed by this tool")
         fd = os.dup(self.fd)
         try:

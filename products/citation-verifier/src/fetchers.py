@@ -19,7 +19,7 @@ import time
 from typing import Optional
 
 DEFAULT_TIMEOUT = 8.0
-_USER_AGENT = "citation-verifier/1.0 (+https://github.com/agent-toolforge)"
+_USER_AGENT = "citation-verifier/1.0 (+https://github.com/shengdabai/Agent-Toolforge)"
 
 
 class UnsafeURL(ValueError):

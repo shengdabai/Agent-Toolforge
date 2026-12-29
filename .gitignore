@@ -1,31 +1,33 @@
+# Python bytecode & caches
 __pycache__/
-*.pyc
-*.pyo
-*.db
-.venv/
-venv/
-.DS_Store
+*.py[cod]
+*$py.class
 *.egg-info/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+coverage/
+htmlcov/
+.coverage
 
-# --- B13 git init (2026-10-09) ---
-node_modules
-.next
-dist
-build
-.venv
-__pycache__
-*.pyc
-.ruff_cache
-.pytest_cache
-.DS_Store
+# Virtual environments & build artifacts
+.venv/
+venv/
+dist/
+build/
+
+# Local SQLite databases & logs
+*.db
+*.db-wal
+*.db-shm
 *.log
 logs/
+
+# OS & editor metadata
+.DS_Store
+
+# Local environment & private keys (never commit)
 .env*
 !.env.example
-*.nosync
 *.pem
 *.key
-.omc/state/
-.omc/state.nosync
-.omc/

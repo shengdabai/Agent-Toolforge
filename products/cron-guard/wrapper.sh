@@ -30,7 +30,7 @@ RUN_COST="${CRONGUARD_COST:-1}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 
 # --- run -------------------------------------------------------------------
-PYTHONPATH="${GUARD_DIR}:${PYTHONPATH:-}" "${PYTHON_BIN}" - "$JOB_NAME" \
+PYTHONPATH="${GUARD_DIR}${PYTHONPATH:+:${PYTHONPATH}}" "${PYTHON_BIN}" - "$JOB_NAME" \
   "$LOCK_PATH" "$BUDGET_STATE" "$AUDIT_PATH" "$BUDGET_CAP" "$RUN_COST" <<'PYEOF'
 import os
 import stat

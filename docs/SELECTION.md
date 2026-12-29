@@ -1,20 +1,44 @@
-# 选定的 10 个产品(2026-06-05,Tony 授权按画像+市场挑)
+# Tool Selection Criteria & Engineering Principles
 
-| slug | 中文 | 形态 | 石头# | 信号 | 需求填空(什么人/场景/价值/痛) |
-|---|---|---|---|---|---|
-| mcp-slim-proxy | 瘦身代理 | MCP | ① | strong | 挂多 MCP 的 agent 重度用户,一调用就 context 爆,省 90%+ token/账单 |
-| agent-memory-core | 记忆脑 | MCP | ⑤ | strong | 跑长/多天任务的 agent,新会话清零反复重述,省重建上下文的 15-30 分钟 |
-| checkpoint-resume | 断点续跑 | Skill | ⑥ | strong | 跑多步批处理的 indie dev,第 201 个崩从头来,省整轮重跑 |
-| verify-done | 完成度验真 | Skill | ⑩ | strong | solo dev 没人 review,agent 不跑就说 done,避免假完成上生产 |
-| fresh-eyes-review | 独立审查官 | Skill | ⑫ | strong | agent 写完想要质量门,同会话自审无脑批准,挡 critical bug |
-| citation-verifier | 引证核验 | Skill | ⑮ | strong | 出报告/研究的 agent,11-57% 引用造假,保住可信度 |
-| toolcall-guard | 工具守门员 | MCP | ⑯ | strong | 自建/小模型 tool-calling,参数不合规无限 retry,错误 5%→<0.3% |
-| token-ledger | 账单溯源 | MCP | ㉝ | strong | 跑多 agent 的团队,账单只给总数,定位哪个会话烧钱 |
-| cron-guard | 调度防呆 | Skill | ㉟ | medium | launchd/cron 跑 agent,重叠运行+失控成本+无 audit |
-| multimodal-fs | 读图读PDF | MCP | ㊱ | strong | 用 Filesystem MCP 的 agent,read_file 遇图/PDF 退化 |
+Agent Toolforge focuses on ten high-leverage failure modes that repeatedly break
+production AI agent workflows. Rather than shipping a monolithic framework, each
+tool isolates one operational failure boundary into a standalone, testable
+standard-library Python core.
 
-## MVP 原则(每个都要满足)
-- 核心逻辑做成纯模块 + 真实测试(TDD),即使 MCP runtime 装不上,逻辑测试也能绿
-- MCP server = 薄 wrapper 套在纯逻辑上;Skill = SKILL.md + 可选 helper 脚本 + smoke test
-- 最小依赖,优先 stdlib;每个产品自带 README + SPEC + 测试命令
-- 对外发布:无真名/学员/Tony 私有项目名,英文命名
+## Selected Toolkit (10 Tools)
+
+| Slug | Type | Target Failure Mode | Core Guarantee |
+| --- | --- | --- | --- |
+| `mcp-slim-proxy` | MCP Server | Oversized JSON tool responses blowing up context windows | Deterministic field projection, list capping, string truncation, and token savings telemetry |
+| `agent-memory-core` | MCP Server | Loss of architectural facts and decisions across sessions | SQLite (WAL) fact store with indexed case-insensitive entity filtering and recency tie-breaking |
+| `toolcall-guard` | MCP Server | Malformed arguments and broken JSON causing infinite retry loops | Strict JSON-Schema subset validation, targeted field hints, and bounded JSON repair |
+| `token-ledger` | MCP Server | Opaque aggregate LLM bills without per-session or tag attribution | Strict per-event cost derivation, BYOK/custom pricing overrides, and z-score spike detection |
+| `multimodal-fs` | MCP Server | Plain-text filesystem readers corrupting images and PDFs | POSIX `O_NOFOLLOW`/`dir_fd` file boundary with magic-byte classification and bounded reads |
+| `checkpoint-resume` | Agent Skill | Long batch jobs crashing mid-run and restarting from item zero | Atomic single-write checkpoints with corrupt-file quarantine and idempotent item tracking |
+| `verify-done` | Agent Skill | Agents claiming completion without running verifiable checks | Timeout-bounded, output-capped check runner (`shell=False` argv mode) and file read-back |
+| `fresh-eyes-review` | Agent Skill | Same-session self-reviews rubber-stamping defects | Adversarial review prompts with dynamic fence escaping and untrusted-data boundaries |
+| `citation-verifier` | Agent Skill | Fabricated URLs, placeholder paths, and malformed paper IDs | Deterministic URL/arXiv/DOI auditing plus DNS-pinned SSRF-safe HTTP/Wayback fetchers |
+| `cron-guard` | Agent Skill | Overlapping scheduled agent runs and runaway overnight spend | Advisory-locked liveness-aware mutexes, persistent spend caps, and locked JSONL audit logs |
+
+## Engineering Principles
+
+Every tool in Agent Toolforge adheres to four non-negotiable constraints:
+
+1. **Zero required runtime dependencies.** Every core module runs on the Python
+   standard library (`>=3.10`) with zero network calls in core unit tests.
+   Optional extras (`mcp` for MCP stdio servers, `pypdf` for PDF text extraction)
+   degrade cleanly when absent.
+2. **Thin adapter separation.** MCP servers (`server.py`) and skill protocols
+   (`SKILL.md`) stay thin wrappers over pure, deterministic Python modules so
+   behavior is verifiable without launching an agent runtime.
+3. **Fail-closed input contracts.** Malformed types (e.g., `bool` passed as
+   `int`, `NaN`/`Infinity`, unknown schema types, negative budgets, empty checks
+   when required) raise explicit errors or return structured failures instead of
+   silently succeeding.
+4. **Independent and unified execution.** Every product directory under
+   `products/<slug>/` can be copied, imported, and tested standalone, while the
+   repository root provides a unified `pyproject.toml`, `agent-toolforge` CLI,
+   and multi-version CI matrix.
+
+See [docs/PROBLEM_CATALOG.md](PROBLEM_CATALOG.md) for the broader engineering
+problem taxonomy from which these ten tools were prioritized.

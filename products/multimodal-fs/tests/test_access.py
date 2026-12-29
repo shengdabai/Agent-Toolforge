@@ -28,7 +28,24 @@ class AccessBoundary(unittest.TestCase):
 
     def test_traversal_absolute_and_secret_paths(self):
         (self.root / ".env.fixture").write_text("synthetic, not a real credential")
-        for path in ["../outside.txt", str(self.base / "outside.txt"), ".env.fixture", "auth.json", ".ssh/key", "credentials.json"]:
+        for path in [
+            "../outside.txt",
+            str(self.base / "outside.txt"),
+            ".env.fixture",
+            "auth.json",
+            ".ssh/key",
+            "credentials.json",
+            "id_ed25519",
+            "id_ecdsa.pub",
+            "cert.p12",
+            "bundle.pfx",
+            "vault.kdbx",
+            ".netrc",
+            ".pypirc",
+            ".git-credentials",
+            "oauth_creds.json",
+            "mcp_oauth_tokens.json",
+        ]:
             with self.subTest(path=path):
                 self.assertTrue(read_authorized_blocks(self.access, path)[0]["text"].startswith("Error:"))
 
