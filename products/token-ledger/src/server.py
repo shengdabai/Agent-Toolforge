@@ -3,12 +3,25 @@
 The core logic lives in ledger.py (pure stdlib, fully testable without this
 file). MCP is an optional dependency: if it cannot be imported, the core
 remains usable and its tests still pass.
+
+Pricing resolution order (USD per 1,000 tokens):
+    1. Dated built-in public reference table (`ledger.PRICING`, as of `PRICING_AS_OF`)
+    2. `TOKEN_LEDGER_PRICING_JSON` environment variable (JSON object override, read at call time)
+    3. Optional per-call `pricing` tool parameter (highest precedence — use for BYOK / custom rates)
 """
 from __future__ import annotations
 
-from typing import List, Mapping
+from typing import Dict, List, Mapping, Optional
 
-from ledger import PRICING, attribute, cost, detect_spikes
+from ledger import (
+    PRICING,
+    PRICING_AS_OF,
+    PRICING_ENV_VAR,
+    attribute,
+    cost,
+    detect_spikes,
+    load_pricing,
+)
 
 try:
     from mcp.server.fastmcp import FastMCP
@@ -31,22 +44,31 @@ def build_server():
     mcp = FastMCP("token-ledger")
 
     @mcp.tool()
-    def attribute_cost(events: List[Mapping], by: str = "session") -> List[dict]:
+    def attribute_cost(
+        events: List[Mapping],
+        by: str = "session",
+        pricing: Optional[Dict[str, Dict[str, float]]] = None,
+    ) -> List[dict]:
         """Attribute total spend across events, grouped by session/model/tag.
 
-        Args:
-            events: list of {model, input_tokens, output_tokens, session?, tag?}.
-            by: grouping key, one of "session", "model", "tag".
-
-        Returns a list of {key, cost, input_tokens, output_tokens, events}
-        sorted by cost descending.
+        Uses dated public reference pricing (PRICING_AS_OF) merged with
+        TOKEN_LEDGER_PRICING_JSON and optional per-call BYOK/custom `pricing`.
         """
-        return attribute(events, by=by, pricing=PRICING)
+        effective_pricing = load_pricing(override=pricing)
+        return attribute(events, by=by, pricing=effective_pricing)
 
     @mcp.tool()
-    def event_cost(event: Mapping) -> float:
-        """Return the USD cost of a single event using the default pricing."""
-        return cost(event, PRICING)
+    def event_cost(
+        event: Mapping,
+        pricing: Optional[Dict[str, Dict[str, float]]] = None,
+    ) -> float:
+        """Return the USD cost of a single event using resolved pricing.
+
+        Override reference rates via TOKEN_LEDGER_PRICING_JSON or `pricing`
+        for BYOK / enterprise contract pricing.
+        """
+        effective_pricing = load_pricing(override=pricing)
+        return cost(event, effective_pricing)
 
     @mcp.tool()
     def find_spikes(series: List[Mapping], z: float = 2.0) -> List[dict]:

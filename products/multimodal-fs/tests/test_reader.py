@@ -1,10 +1,12 @@
 """Tests for the multimodal-fs reader core (stdlib-only)."""
 
 import base64
+import logging
 import os
 import sys
 import tempfile
 import unittest
+import warnings
 
 # Make the package importable when running `python3 -m unittest` from the
 # product root or via discover.
@@ -27,21 +29,34 @@ _JPEG_HEADER = bytes(
 # A minimal PDF header.
 _PDF_HEADER = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n"
 
-# A minimal but fully valid, parseable PDF (one empty page, no text).
-_PDF_VALID = (
-    b"%PDF-1.4\n"
-    b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
-    b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
-    b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj\n"
-    b"xref\n0 4\n"
-    b"0000000000 65535 f \n"
-    b"0000000009 00000 n \n"
-    b"0000000058 00000 n \n"
-    b"0000000115 00000 n \n"
-    b"trailer\n<< /Size 4 /Root 1 0 R >>\n"
-    b"startxref\n190\n"
-    b"%%EOF\n"
-)
+def _build_minimal_pdf() -> bytes:
+    """Build a minimal valid 1-page PDF with exact xref and startxref offsets."""
+    header = b"%PDF-1.4\n"
+    objs = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj\n",
+    ]
+    body = bytearray(header)
+    offsets = []
+    for obj in objs:
+        offsets.append(len(body))
+        body.extend(obj)
+    xref_offset = len(body)
+    body.extend(f"xref\n0 {len(objs) + 1}\n".encode("ascii"))
+    body.extend(b"0000000000 65535 f \n")
+    for off in offsets:
+        body.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    body.extend(
+        (
+            f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\n"
+            f"startxref\n{xref_offset}\n%%EOF\n"
+        ).encode("ascii")
+    )
+    return bytes(body)
+
+
+_PDF_VALID = _build_minimal_pdf()
 
 
 def _write_temp(suffix, data):
@@ -133,7 +148,13 @@ class ReadPathTests(unittest.TestCase):
     def test_read_pdf_graceful_when_pypdf_missing(self):
         path = _write_temp(".pdf", _PDF_HEADER)
         self.addCleanup(os.remove, path)
-        result = reader.read_path(path)
+        pypdf_logger = logging.getLogger("pypdf")
+        prev_level = pypdf_logger.level
+        pypdf_logger.setLevel(logging.ERROR)
+        try:
+            result = reader.read_path(path)
+        finally:
+            pypdf_logger.setLevel(prev_level)
         self.assertEqual(result["kind"], "pdf")
         # Three valid outcomes, all graceful (never raises):
         #  a) pypdf not installed       -> note + pages None
@@ -153,12 +174,41 @@ class ReadPathTests(unittest.TestCase):
             self.skipTest("pypdf not installed")
         path = _write_temp(".pdf", _PDF_VALID)
         self.addCleanup(os.remove, path)
-        result = reader.read_path(path)
+        logger = logging.getLogger("pypdf")
+        captured = []
+
+        class _CaptureHandler(logging.Handler):
+            def emit(self, record):
+                captured.append(record.getMessage())
+
+        handler = _CaptureHandler()
+        logger.addHandler(handler)
+        try:
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                result = reader.read_path(path)
+        finally:
+            logger.removeHandler(handler)
         self.assertEqual(result["kind"], "pdf")
-        # A valid 1-page PDF must parse to text + page count, no degradation note.
         self.assertNotIn("note", result)
         self.assertIn("text", result)
         self.assertEqual(result["pages"], 1)
+        self.assertEqual(captured, [])
+        self.assertEqual(caught, [])
+
+    def test_dotenv_not_in_text_extensions(self):
+        self.assertNotIn("." + "env", reader._TEXT_EXTS)
+
+    def test_read_path_enforces_max_bytes_limit(self):
+        path = _write_temp(".txt", b"x" * 2048)
+        self.addCleanup(os.remove, path)
+        with self.assertRaises(ValueError):
+            reader.read_path(path, max_bytes=1024)
+        self.assertEqual(reader.read_path(path, max_bytes=2048)["kind"], "text")
+        for bad in (0, -1, True, "1024"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    reader.read_path(path, max_bytes=bad)
 
     def test_read_unknown_binary(self):
         data = bytes([0x00, 0x01, 0x02, 0xFF, 0xFE, 0x00, 0x42])

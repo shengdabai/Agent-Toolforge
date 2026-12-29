@@ -38,18 +38,25 @@ rb = read_back("config.json", must_contain=["model", "opus"])
 if not rb["passed"]:
     print("write incomplete, missing:", rb["missing"])
 
-# 2 & 3. Restart the service, then smoke test.
+# 2 & 3. Restart the service, then smoke test (prefer argv lists with shell=False).
 report = run_checks([
-    {"name": "build", "cmd": "make build", "expect_exit": 0},
-    {"name": "tests", "cmd": "pytest -q",  "expect_exit": 0, "expect_substr": "passed"},
-    {"name": "smoke", "cmd": "curl -fsS localhost:8080/health", "expect_substr": "ok"},
-])
+    {"name": "build", "cmd": ["make", "build"], "expect_exit": 0},
+    {"name": "tests", "cmd": ["pytest", "-q"], "expect_exit": 0, "expect_substr": "passed", "timeout": 120},
+    {"name": "smoke", "cmd": ["curl", "-fsS", "http://localhost:8080/health"], "expect_substr": "ok"},
+], timeout=60, require_non_empty=True)
 
 print("all_passed:", report["all_passed"])
 for r in report["results"]:
     if not r["passed"]:
         print(r["name"], "FAILED:", r["reason"])
         print(r["output_snippet"])
+```
+
+### CLI usage
+
+```bash
+python3 verify.py check --cmd "python3 -m unittest" --expect-substr "OK" --timeout 60
+python3 verify.py read-back config.json --contain "model" --contain "opus"
 ```
 
 ### Testing your own logic without a shell
@@ -81,19 +88,18 @@ Malformed input raises `ValueError` instead of silently passing:
   `{"passed": False, "exists": False, "missing": [...all required...]}` rather
   than raising.
 
-## 已知限制 (known limitations)
+## Known limitations
 
-Current behaviour, documented rather than changed:
-
-- **`run_checks([])` returns `all_passed=True`.** An empty check list is
-  vacuously "passed" (this is what `SPEC.md` specifies and a test pins). It is
-  zero evidence, so callers must make sure the list is not empty before treating
-  `all_passed` as proof of completion.
-- The default runner has no timeout: a command that hangs blocks `run_checks`
-  forever. Use an injected `runner` (or `timeout` in the command itself) for
-  anything that may hang.
-- The default runner uses `shell=True`; only pass trusted commands.
-- Only the last 2,000 characters of output are kept in `output_snippet`.
+- **`run_checks([])` returns `all_passed=True` by default for backward compatibility.**
+  Pass `require_non_empty=True` (recommended for completion gates and enabled by
+  default in the CLI) so an empty check list raises `ValueError` instead of
+  passing vacuously.
+- **Prefer `list[str]` argv commands (`shell=False`).** Passing a plain string
+  runs with `shell=True` for backward compatibility; only pass trusted shell
+  strings.
+- The default runner bounds execution to `timeout=60` seconds (configurable
+  globally or per check) and caps buffered output at 1 MiB (`MAX_OUTPUT_BYTES`),
+  keeping the last 2,000 characters in `output_snippet`.
 
 ## Test
 

@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src")))
 
-from ledger import PRICING, cost, attribute, detect_spikes  # noqa: E402
+from ledger import PRICING, PRICING_AS_OF, attribute, cost, detect_spikes, load_pricing  # noqa: E402
 
 
 class TestCost(unittest.TestCase):
@@ -147,6 +147,83 @@ class TestDetectSpikes(unittest.TestCase):
         ]
         spikes = detect_spikes(series, z=1.0)
         self.assertEqual([s["key"] for s in spikes], ["d"])
+
+
+class TestStrictValidation(unittest.TestCase):
+    def test_token_count_rejects_bool_negative_non_finite_and_non_numeric(self):
+        pricing = {"m": {"input": 1.0, "output": 1.0}}
+        bad_values = [
+            True,
+            False,
+            -1,
+            -100,
+            -0.5,
+            1.5,
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            "abc",
+            "",
+            "-5",
+            "12.3",
+            ["10"],
+            {"n": 10},
+        ]
+        for bad in bad_values:
+            with self.subTest(field="input_tokens", bad=bad):
+                with self.assertRaises(ValueError):
+                    cost({"model": "m", "input_tokens": bad}, pricing)
+            with self.subTest(field="output_tokens", bad=bad):
+                with self.assertRaises(ValueError):
+                    cost({"model": "m", "output_tokens": bad}, pricing)
+
+    def test_token_count_accepts_whole_float_and_numeric_string(self):
+        pricing = {"m": {"input": 1.0, "output": 2.0}}
+        self.assertAlmostEqual(
+            cost({"model": "m", "input_tokens": "1000", "output_tokens": 500.0}, pricing),
+            2.0,
+            places=10,
+        )
+
+    def test_bool_pricing_rates_rejected(self):
+        with self.assertRaises(ValueError):
+            cost({"model": "m", "input_tokens": 100}, {"m": {"input": True, "output": 1.0}})
+        with self.assertRaises(ValueError):
+            cost({"model": "m", "input_tokens": 100}, {"m": {"input": 1.0, "output": False}})
+
+    def test_detect_spikes_rejects_invalid_z(self):
+        series = [{"key": "a", "cost": 1.0}, {"key": "b", "cost": 2.0}]
+        for bad_z in (True, False, -0.1, float("nan"), float("inf"), float("-inf"), "2.0"):
+            with self.subTest(bad_z=bad_z):
+                with self.assertRaises(ValueError):
+                    detect_spikes(series, z=bad_z)
+                # Must validate z even when series is empty.
+                with self.assertRaises(ValueError):
+                    detect_spikes([], z=bad_z)
+
+    def test_detect_spikes_rejects_non_finite_or_bool_cost(self):
+        for bad_cost in (float("nan"), float("inf"), float("-inf"), True, False, "not-a-num"):
+            with self.subTest(bad_cost=bad_cost):
+                with self.assertRaises(ValueError):
+                    detect_spikes([{"key": "a", "cost": 1.0}, {"key": "b", "cost": bad_cost}])
+
+    def test_dated_reference_pricing_includes_common_models_and_aliases(self):
+        self.assertRegex(PRICING_AS_OF, r"^\d{4}-\d{2}")
+        for model in ("gpt-4o", "claude-sonnet-4", "gemini-2.5-pro", "model-small", "model-large"):
+            self.assertIn(model, PRICING)
+
+    def test_load_pricing_merges_env_and_override(self):
+        old = os.environ.get("TOKEN_LEDGER_PRICING_JSON")
+        try:
+            os.environ["TOKEN_LEDGER_PRICING_JSON"] = '{"byok-a": {"input": 0.002, "output": 0.004}}'
+            merged = load_pricing(override={"byok-a": {"input": 0.005, "output": 0.010}})
+            self.assertEqual(merged["byok-a"]["input"], 0.005)
+            self.assertIn("gpt-4o", merged)
+        finally:
+            if old is None:
+                os.environ.pop("TOKEN_LEDGER_PRICING_JSON", None)
+            else:
+                os.environ["TOKEN_LEDGER_PRICING_JSON"] = old
 
 
 if __name__ == "__main__":

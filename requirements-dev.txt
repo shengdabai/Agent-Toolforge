@@ -1,0 +1,8 @@
+# Pinned optional development and testing tools for Agent Toolforge.
+# Core libraries and all unittest suites require zero third-party packages.
+# Full cross-platform dependency resolution is pinned in uv.lock.
+pytest==8.4.2
+ruff==0.17.8
+# Optional runtime extras (uncomment if running MCP servers or PDF extraction):
+# mcp==1.30.0
+# pypdf==6.21.4

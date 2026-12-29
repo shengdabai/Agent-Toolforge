@@ -232,5 +232,55 @@ class TestCorruptionRecovery(CheckpointTestBase):
         self.assertEqual(ck.resume_index(), 0)
 
 
+class TestCompleteItem(CheckpointTestBase):
+    def test_complete_item_atomic_single_replace_and_idempotent(self):
+        from unittest import mock
+
+        ck = Checkpoint(self.path)
+        with mock.patch("checkpoint.os.replace", wraps=os.replace) as replace_spy:
+            ck.complete_item("doc-1", 1, {"last": "doc-1"})
+            self.assertEqual(replace_spy.call_count, 1)
+
+        ck.complete_item("doc-1", 1, {"last": "doc-1", "retried": True})
+        loaded = Checkpoint(self.path).load()
+        self.assertEqual(loaded["index"], 1)
+        self.assertEqual(loaded["done"], ["doc-1"])
+        self.assertEqual(loaded["state"], {"last": "doc-1", "retried": True})
+
+    def test_complete_item_avoids_quadratic_rereads(self):
+        from unittest import mock
+
+        # Seed an existing checkpoint on disk, then process 50 items.
+        Checkpoint(self.path).save(0, {"seed": True})
+        ck = Checkpoint(self.path)
+        with mock.patch("checkpoint.json.load", wraps=json.load) as load_spy:
+            for i in range(50):
+                self.assertFalse(ck.is_done(f"item-{i}"))
+                ck.complete_item(f"item-{i}", i + 1, {"last": f"item-{i}"})
+                self.assertTrue(ck.is_done(f"item-{i}"))
+            # Only the initial cold read from disk; no re-reads on warm cache.
+            self.assertEqual(load_spy.call_count, 1)
+
+        reopened = Checkpoint(self.path).load()
+        self.assertEqual(reopened["index"], 50)
+        self.assertEqual(len(reopened["done"]), 50)
+        self.assertEqual(reopened["state"], {"last": "item-49"})
+
+    def test_complete_item_validates_inputs_and_detects_external_update(self):
+        ck = Checkpoint(self.path)
+        with self.assertRaises(TypeError):
+            ck.complete_item("a", True, {})
+        with self.assertRaises(ValueError):
+            ck.complete_item("a", -1, {})
+        with self.assertRaises(TypeError):
+            ck.complete_item("a", 1, ["not-a-dict"])  # type: ignore[arg-type]
+
+        ck.complete_item("a", 1, {"v": 1})
+        # External writer updates the file directly.
+        Checkpoint(self.path).complete_item("b", 2, {"v": 2})
+        self.assertTrue(ck.is_done("b"))
+        self.assertEqual(ck.resume_index(), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

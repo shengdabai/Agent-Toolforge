@@ -5,7 +5,7 @@ import unittest
 # Make the package root importable without installation.
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from guard import validate, correction_hint, repair_json  # noqa: E402
+from guard import MAX_INPUT_CHARS, validate, correction_hint, repair_json  # noqa: E402
 
 
 PERSON_SCHEMA = {
@@ -207,9 +207,89 @@ class TestB11Regressions(unittest.TestCase):
         self.assertEqual([e["kind"] for e in errors], ["type"])
         self.assertEqual(errors[0]["path"], "a")
 
-    def test_union_with_unknown_member_stays_forward_compatible(self):
-        schema = {"type": ["string", "future-type"]}
-        self.assertEqual(validate(5, schema), [])
+    def test_unknown_type_and_union_unknown_member_are_rejected(self):
+        for bad_schema in (
+            {"type": "int"},
+            {"type": ["string", "future-type"]},
+            {"type": []},
+            {"type": 123},
+        ):
+            with self.subTest(bad_schema=bad_schema):
+                errors = validate(5, bad_schema)
+                self.assertEqual(len(errors), 1)
+                self.assertEqual(errors[0]["kind"], "schema")
+
+    def test_items_validation_for_arrays_and_tuples(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "tags": {"type": "array", "items": {"type": "string", "minLength": 2}},
+                "pair": {"type": "array", "items": [{"type": "string"}, {"type": "integer"}]},
+            },
+        }
+        self.assertEqual(validate({"tags": ["ok", "go"], "pair": ["x", 1]}, schema), [])
+        errors = validate({"tags": ["ok", "a", 99], "pair": ["x", "bad"]}, schema)
+        by_path = {e["path"]: e["kind"] for e in errors}
+        self.assertEqual(by_path["tags[1]"], "minLength")
+        self.assertEqual(by_path["tags[2]"], "type")
+        self.assertEqual(by_path["pair[1]"], "type")
+
+    def test_additional_properties_false_and_subschema(self):
+        strict = {
+            "type": "object",
+            "properties": {"id": {"type": "integer"}},
+            "additionalProperties": False,
+        }
+        self.assertEqual(validate({"id": 1}, strict), [])
+        errors = validate({"id": 1, "extra": "nope"}, strict)
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0]["path"], "extra")
+        self.assertEqual(errors[0]["kind"], "additionalProperties")
+
+        typed_extra = {
+            "type": "object",
+            "properties": {"id": {"type": "integer"}},
+            "additionalProperties": {"type": "string"},
+        }
+        self.assertEqual(validate({"id": 1, "label": "ok"}, typed_extra), [])
+        errs = validate({"id": 1, "bad": 42}, typed_extra)
+        self.assertEqual([(e["path"], e["kind"]) for e in errs], [("bad", "type")])
+
+    def test_minimum_maximum_and_min_max_length(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "score": {"type": "number", "minimum": 0, "maximum": 100},
+                "name": {"type": "string", "minLength": 2, "maxLength": 5},
+            },
+        }
+        self.assertEqual(validate({"score": 0, "name": "Ab"}, schema), [])
+        self.assertEqual(validate({"score": 100, "name": "Abcde"}, schema), [])
+        low_errs = validate({"score": -1, "name": "A"}, schema)
+        self.assertEqual({(e["path"], e["kind"]) for e in low_errs}, {("score", "minimum"), ("name", "minLength")})
+        high_errs = validate({"score": 101, "name": "Abcdef"}, schema)
+        self.assertEqual({(e["path"], e["kind"]) for e in high_errs}, {("score", "maximum"), ("name", "maxLength")})
+
+    def test_repair_json_fences_python_literals_comments_and_max_input_chars(self):
+        fenced = '```json\n{"ok": True, "err": False, "val": None,}\n```'
+        self.assertEqual(repair_json(fenced), (True, {"ok": True, "err": False, "val": None}))
+
+        commented = (
+            "{\n"
+            '  "url": "https://example.com/a//b", // keep URL inside string\n'
+            "  'enabled': True, // Python bool\n"
+            "  'label': 'None', // string stays string\n"
+            "  'nothing': None,\n"
+            "}\n"
+        )
+        self.assertEqual(
+            repair_json(commented),
+            (True, {"url": "https://example.com/a//b", "enabled": True, "label": "None", "nothing": None}),
+        )
+
+        # Input exceeding MAX_INPUT_CHARS fails closed immediately.
+        oversized = '{"a": "' + ("x" * MAX_INPUT_CHARS) + '"}'
+        self.assertEqual(repair_json(oversized), (False, None))
 
     def test_enum_does_not_confuse_bool_and_int(self):
         schema = {"type": "object", "properties": {"a": {"enum": [1, 2]}}}

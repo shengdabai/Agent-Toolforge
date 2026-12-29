@@ -1,5 +1,6 @@
 """TDD tests for the agent-memory-core Memory module (stdlib unittest only)."""
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -23,8 +24,10 @@ class MemoryTestCase(unittest.TestCase):
             self.mem.close()
         except Exception:
             pass
-        if os.path.exists(self.db_path):
-            os.remove(self.db_path)
+        for suffix in ("", "-wal", "-shm"):
+            p = self.db_path + suffix
+            if os.path.exists(p):
+                os.remove(p)
 
     def test_add_then_recall_hits_relevant_fact(self):
         self.mem.add_fact("Alice deployed the payment service on Friday", ts=100.0)
@@ -133,6 +136,81 @@ class MemoryTestCase(unittest.TestCase):
     def test_bool_limit_rejected(self):
         with self.assertRaises(ValueError):
             self.mem.recall("x", limit=True)
+
+    def test_pragmas_wal_busy_timeout_and_foreign_keys_enabled(self):
+        cur = self.mem._conn.cursor()
+        self.assertEqual(cur.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+        self.assertEqual(cur.execute("PRAGMA busy_timeout").fetchone()[0], 5000)
+        self.assertEqual(cur.execute("PRAGMA journal_mode").fetchone()[0].lower(), "wal")
+
+    def test_explain_query_plan_uses_idx_entities_lower(self):
+        self.mem.add_fact("Alice deployed Phoenix", ts=1.0)
+        cur = self.mem._conn.cursor()
+        plan_rows = cur.execute(
+            """
+            EXPLAIN QUERY PLAN
+            SELECT DISTINCT f.id, f.text, f.ts
+            FROM facts f
+            JOIN entities e ON e.fact_id = f.id
+            WHERE LOWER(e.entity) = LOWER(?)
+            """,
+            ("alice",),
+        ).fetchall()
+        plan_text = " ".join(str(tuple(r)) for r in plan_rows)
+        self.assertIn("idx_entities_lower", plan_text)
+
+    def test_legacy_non_expression_index_migrates_automatically(self):
+        self.mem.close()
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("DROP INDEX IF EXISTS idx_entities_lower")
+        conn.execute("CREATE INDEX idx_entities_lower ON entities (entity)")
+        conn.commit()
+        conn.close()
+
+        self.mem = Memory(self.db_path)
+        idx_sql = self.mem._conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_entities_lower'"
+        ).fetchone()[0]
+        self.assertIn("lower(entity)", idx_sql.lower())
+
+    def test_recall_avoids_n_plus_one_queries(self):
+        for i in range(40):
+            self.mem.add_fact(f"Service{i} deployed release artifact {i}", ts=float(i))
+        queries = []
+        self.mem._conn.set_trace_callback(queries.append)
+        try:
+            results = self.mem.recall("deployed release", limit=3)
+        finally:
+            self.mem._conn.set_trace_callback(None)
+        self.assertEqual(len(results), 3)
+        # 1 query for facts + 1 batch IN query for top-3 entities (never 1 + 40).
+        self.assertLessEqual(len(queries), 2)
+        for item in results:
+            self.assertTrue(item["entities"])
+
+    def test_delete_fact_and_list_facts(self):
+        id1 = self.mem.add_fact("Alpha shipped v1", ts=10.0)
+        id2 = self.mem.add_fact("Beta shipped v2", ts=20.0)
+        id3 = self.mem.add_fact("Gamma shipped v3", ts=30.0)
+
+        page1 = self.mem.list_facts(limit=2, offset=0)
+        self.assertEqual([r["id"] for r in page1], [id3, id2])
+        self.assertIn("Gamma", page1[0]["entities"])
+
+        page2 = self.mem.list_facts(limit=2, offset=2)
+        self.assertEqual([r["id"] for r in page2], [id1])
+
+        self.assertTrue(self.mem.delete_fact(id2))
+        self.assertFalse(self.mem.delete_fact(id2))
+        self.assertEqual(self.mem.entities_of(id2), [])
+        self.assertEqual([r["id"] for r in self.mem.list_facts()], [id3, id1])
+
+        with self.assertRaises(ValueError):
+            self.mem.delete_fact(True)
+        with self.assertRaises(ValueError):
+            self.mem.list_facts(limit=0)
+        with self.assertRaises(ValueError):
+            self.mem.list_facts(offset=-1)
 
 
 if __name__ == "__main__":

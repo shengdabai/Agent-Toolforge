@@ -98,6 +98,9 @@ class NetworkBoundary(unittest.TestCase):
             self.assertIsNone(fetchers.resilient_fetcher("https://fixture.test", timeout=8))
             archive.assert_not_called()
 
+    def test_user_agent_points_to_canonical_repo(self):
+        self.assertIn("https://github.com/shengdabai/Agent-Toolforge", fetchers._USER_AGENT)
+
 
 if __name__ == "__main__":
     unittest.main()

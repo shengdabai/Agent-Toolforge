@@ -117,7 +117,7 @@ network, no writes outside `tempfile`.
 - **Always-release**: `guard_run` releases the lock in a `finally`, even when
   the job raises.
 
-## 已知限制 (known limitations)
+## Known limitations
 
 Current behaviour, documented rather than changed:
 

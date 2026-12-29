@@ -213,8 +213,13 @@ class BudgetGuard:
     """
 
     def __init__(self, state_path: str, cap):
-        if cap is not None and (not math.isfinite(cap) or cap < 0):
-            raise ValueError("cap must be non-negative")
+        if cap is not None and (
+            isinstance(cap, bool)
+            or not isinstance(cap, (int, float))
+            or not math.isfinite(cap)
+            or cap < 0
+        ):
+            raise ValueError("cap must be a finite non-negative number")
         self.state_path = state_path
         self.cap = cap
         parent = os.path.dirname(state_path)
@@ -265,8 +270,13 @@ class BudgetGuard:
         raise_on_exceed is True, raises BudgetExceeded instead of returning
         False.
         """
-        if not math.isfinite(n) or n < 0:
-            raise ValueError("spend amount must be non-negative")
+        if (
+            isinstance(n, bool)
+            or not isinstance(n, (int, float))
+            or not math.isfinite(n)
+            or n < 0
+        ):
+            raise ValueError("spend amount must be a finite non-negative number")
         current = self._load()
         proposed = current + n
         if not math.isfinite(proposed):
@@ -293,8 +303,10 @@ class BudgetGuard:
 def audit_log(log_path: str, record: dict) -> dict:
     """Append a single JSON record as one line to the audit JSONL log.
 
-    A `ts` (epoch seconds) field is injected automatically when the record
-    does not already carry one. Returns the record actually written.
+    Serialized under a sidecar advisory mutex so concurrent writers never
+    interleave partial lines. A `ts` (epoch seconds) field is injected
+    automatically when the record does not already carry one. Returns the
+    record actually written.
     """
     parent = os.path.dirname(log_path)
     if parent:
@@ -302,13 +314,20 @@ def audit_log(log_path: str, record: dict) -> dict:
     entry = dict(record)
     entry.setdefault("ts", time.time())
     line = json.dumps(entry, ensure_ascii=False)
-    with _private_append(log_path) as f:
-        f.write(line + "\n")
+    with _state_mutex(log_path + ".mutex"):
+        with _private_append(log_path) as f:
+            f.write(line + "\n")
     return entry
 
 
-def read_audit_log(log_path: str) -> list:
-    """Read an audit JSONL log back into a list of dict records."""
+def read_audit_log(log_path: str, skip_corrupt: bool = False) -> list:
+    """Read an audit JSONL log back into a list of dict records.
+
+    When ``skip_corrupt=True``, malformed JSON lines are skipped instead of
+    raising ``json.JSONDecodeError``.
+    """
+    if not isinstance(skip_corrupt, bool):
+        raise ValueError("skip_corrupt must be a bool")
     records = []
     try:
         with open(log_path, "r", encoding="utf-8") as f:
@@ -316,7 +335,17 @@ def read_audit_log(log_path: str) -> list:
                 line = line.strip()
                 if not line:
                     continue
-                records.append(json.loads(line))
+                try:
+                    parsed = json.loads(line)
+                except ValueError:
+                    if skip_corrupt:
+                        continue
+                    raise
+                if not isinstance(parsed, dict):
+                    if skip_corrupt:
+                        continue
+                    raise ValueError("audit log entry must be a JSON object")
+                records.append(parsed)
     except FileNotFoundError:
         return []
     return records
@@ -379,6 +408,8 @@ def guard_run(
                     {
                         "name": name,
                         "status": "error",
+                        "cost": cost,
+                        "total": guard.total(),
                         "error": "{}: {}".format(type(exc).__name__, exc),
                     },
                 )

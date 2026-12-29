@@ -7,8 +7,8 @@ returns a structured payload appropriate to each kind:
 
     - text   -> {"kind": "text", "text": <decoded str>}
     - image  -> {"kind": "image", "mime": <str>, "base64": <str>}
-    - pdf    -> {"kind": "pdf", "text": <str>, "pages": <int>}        # pypdf present
-               {"kind": "pdf", "note": "pypdf not installed", "pages": None}  # degraded
+    - pdf    -> {"kind": "pdf", "text": <str>, "pages": <int>, "truncated": <bool>}  # pypdf present
+               {"kind": "pdf", "note": "pypdf not installed", "pages": None}          # degraded
     - binary -> {"kind": "binary", "size": <int>, "note": <str>}
 
 All logic is stdlib-only and never touches the network. pypdf is an optional
@@ -19,8 +19,10 @@ raising.
 import base64
 import os
 
+DEFAULT_MAX_BYTES = 8 * 1024 * 1024
+
 # --- Magic-byte signatures -------------------------------------------------
-# Each entry: (signature_bytes, kind, mime). Order matters: longer / more
+# Each entry: (signature_bytes, mime). Order matters: longer / more
 # specific signatures should be checked first.
 _IMAGE_MAGIC = (
     (b"\x89PNG\r\n\x1a\n", "image/png"),
@@ -40,7 +42,7 @@ _TEXT_EXTS = frozenset(
         ".json", ".jsonl", ".yaml", ".yml", ".toml", ".ini", ".cfg",
         ".xml", ".html", ".htm", ".css", ".js", ".ts", ".jsx", ".tsx",
         ".py", ".rb", ".go", ".rs", ".java", ".c", ".h", ".cpp", ".hpp",
-        ".sh", ".bash", ".zsh", ".sql", ".env", ".gitignore", ".tex",
+        ".sh", ".bash", ".zsh", ".sql", ".gitignore", ".tex",
     }
 )
 
@@ -60,6 +62,14 @@ _IMAGE_EXT_MIME = {
 _PDF_EXTS = frozenset({".pdf"})
 
 _MAGIC_READ_BYTES = 16
+
+
+def _validate_max_bytes(max_bytes):
+    if max_bytes is None:
+        return None
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
+        raise ValueError("max_bytes must be a positive integer or None")
+    return max_bytes
 
 
 def _read_magic(path):
@@ -86,6 +96,21 @@ def _ext(path):
 def _ensure_exists(path):
     if not os.path.isfile(path):
         raise FileNotFoundError(f"No such file: {path}")
+
+
+def _check_size_limit(path, max_bytes):
+    if max_bytes is not None and os.path.getsize(path) > max_bytes:
+        raise ValueError(f"File exceeds max_bytes limit ({max_bytes} bytes)")
+
+
+def _read_bounded_bytes(path, max_bytes):
+    with open(path, "rb") as fh:
+        if max_bytes is None:
+            return fh.read()
+        raw = fh.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise ValueError(f"File exceeds max_bytes limit ({max_bytes} bytes)")
+        return raw
 
 
 def detect_kind(path):
@@ -135,16 +160,14 @@ def _image_mime_for(path, head):
     return _IMAGE_EXT_MIME.get(_ext(path), "application/octet-stream")
 
 
-def _read_text(path):
-    with open(path, "rb") as fh:
-        raw = fh.read()
+def _read_text(path, max_bytes):
+    raw = _read_bounded_bytes(path, max_bytes)
     # Decode as UTF-8 with replacement so a near-text file never crashes.
     return {"kind": "text", "text": raw.decode("utf-8", errors="replace")}
 
 
-def _read_image(path, head):
-    with open(path, "rb") as fh:
-        raw = fh.read()
+def _read_image(path, head, max_bytes):
+    raw = _read_bounded_bytes(path, max_bytes)
     return {
         "kind": "image",
         "mime": _image_mime_for(path, head),
@@ -152,8 +175,9 @@ def _read_image(path, head):
     }
 
 
-def _read_pdf(path):
+def _read_pdf(path, max_bytes):
     """Extract PDF text via pypdf if available, otherwise degrade gracefully."""
+    _check_size_limit(path, max_bytes)
     try:
         import pypdf  # type: ignore
     except ImportError:
@@ -166,20 +190,24 @@ def _read_pdf(path):
             return {"kind": "pdf", "pages": len(pages), "note": "PDF exceeds 100-page extraction limit"}
         chunks = []
         remaining = 200_000
+        truncated = False
         for page in pages:
             try:
                 text = page.extract_text() or ""
-                chunks.append(text[:remaining])
-                remaining -= len(chunks[-1])
-                if remaining <= 0:
+                if len(text) > remaining:
+                    chunks.append(text[:remaining])
+                    remaining = 0
+                    truncated = True
                     break
+                chunks.append(text)
+                remaining -= len(text)
             except Exception:  # pragma: no cover - per-page extraction quirk
                 chunks.append("")
         return {
             "kind": "pdf",
             "text": "\n".join(chunks),
             "pages": len(pages),
-            "truncated": remaining <= 0,
+            "truncated": truncated,
         }
     except Exception as exc:  # pragma: no cover - malformed PDF
         return {
@@ -198,32 +226,35 @@ def _read_binary(path):
     }
 
 
-def read_path(path):
+def read_path(path, max_bytes=DEFAULT_MAX_BYTES):
     """Read a file and return a kind-appropriate structured payload.
 
-    Raises FileNotFoundError if the path does not exist.
+    Enforces `max_bytes` (default 8 MiB) on read payloads to prevent accidental
+    OOM. Raises FileNotFoundError if the path does not exist, or ValueError if
+    `max_bytes` is invalid or exceeded.
     """
+    limit = _validate_max_bytes(max_bytes)
     _ensure_exists(path)
     head = _read_magic(path)
 
     image_mime = _magic_image_mime(head)
     if image_mime is not None:
-        return _read_image(path, head)
+        return _read_image(path, head, limit)
     if head.startswith(_PDF_MAGIC):
-        return _read_pdf(path)
+        return _read_pdf(path, limit)
 
     ext = _ext(path)
     if ext in _IMAGE_EXT_MIME:
-        return _read_image(path, head)
+        return _read_image(path, head, limit)
     if ext in _PDF_EXTS:
-        return _read_pdf(path)
+        return _read_pdf(path, limit)
     if ext in _TEXT_EXTS:
-        return _read_text(path)
+        return _read_text(path, limit)
 
     if head and b"\x00" not in head:
         try:
             head.decode("utf-8")
-            return _read_text(path)
+            return _read_text(path, limit)
         except UnicodeDecodeError:
             pass
     return _read_binary(path)

@@ -1,0 +1,58 @@
+[build-system]
+requires = ["setuptools>=68.0,<80.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-toolforge"
+version = "1.0.0"
+description = "Zero-dependency stdlib-first Python toolkit and MCP servers for reliable AI agents"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+    {name = "Tony Sheng", email = "tony@zturnsgo.com"},
+]
+keywords = [
+    "ai-agents",
+    "mcp",
+    "model-context-protocol",
+    "agent-tools",
+    "tool-calling",
+    "code-review",
+    "cost-attribution",
+    "sqlite-memory",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = []
+
+[project.optional-dependencies]
+mcp = ["mcp>=1.0.0,<2.0.0"]
+pdf = ["pypdf>=4.0.0,<7.0.0"]
+all = ["mcp>=1.0.0,<2.0.0", "pypdf>=4.0.0,<7.0.0"]
+dev = ["pytest>=8.3.0,<9.0.0", "ruff>=0.8.0,<1.0.0"]
+
+[project.urls]
+Homepage = "https://zturnsgo.com"
+Repository = "https://github.com/shengdabai/Agent-Toolforge"
+Issues = "https://github.com/shengdabai/Agent-Toolforge/issues"
+
+[project.scripts]
+agent-toolforge = "agent_toolforge.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
